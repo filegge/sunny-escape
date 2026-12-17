@@ -8,32 +8,46 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { BBOX, classify, eleKey, finalize, mergeNear, missingElevations, pairWithParking, parkingQuery, promoteInns, spotsQuery, splitTile, tiles, type OsmElement, type Tile } from '../src/lib/discover';
 import { encodeSpot, type SpotFile } from '../src/lib/spots';
 
-const ENDPOINTS = (process.env.OVERPASS_URLS ?? 'https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter,https://overpass.private.coffee/api/interpreter').split(',');
+// overpass-api.de is the maintained main instance. Mirrors can be added via OVERPASS_URLS, but a mirror
+// whose database is down answers HTTP 200 with an XML error, so such endpoints are detected and skipped.
+const ENDPOINTS = (process.env.OVERPASS_URLS ?? 'https://overpass-api.de/api/interpreter').split(',');
 const CACHE = '.cache/overpass';
 const UA = 'sunny-escape-dataset-builder (open-source hobby project)';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 mkdirSync(CACHE, { recursive: true });
 
+const dead = new Set<string>();
+const plain = (body: string) => body.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
 let endpoint = 0;
 async function overpass(query: string): Promise<OsmElement[]> {
   const file = `${CACHE}/${createHash('sha1').update(query).digest('hex')}.json`;
   if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
   let lastErr = '';
   for (let attempt = 0; attempt < 6; attempt++) {
-    const url = ENDPOINTS[endpoint % ENDPOINTS.length]!;
+    const alive = ENDPOINTS.filter((u) => !dead.has(u));
+    if (alive.length === 0) throw new Error(`all Overpass endpoints are down (${lastErr})`);
+    const url = alive[endpoint % alive.length]!;
     try {
-      const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': UA }, body: `data=${encodeURIComponent(query)}`, signal: AbortSignal.timeout(240_000) });
+      const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': UA }, body: `data=${encodeURIComponent(query)}`, signal: AbortSignal.timeout(300_000) });
       const text = await res.text();
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (res.status === 429 || res.status === 504) throw new Error(`HTTP ${res.status} (busy)`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${plain(text)}`);
+      if (text.trimStart().startsWith('<')) {
+        const msg = plain(text);
+        if (/open64|No such file|osm3s_osm_base/.test(msg)) dead.add(url); // database of this mirror is down
+        throw new Error(`${new URL(url).host}: ${msg}`);
+      }
       const json = JSON.parse(text) as { elements?: OsmElement[]; remark?: string };
-      if (json.remark?.includes('error') || !Array.isArray(json.elements)) throw new Error(json.remark ?? 'no elements');
+      if (!Array.isArray(json.elements)) throw new Error(json.remark ?? 'no elements');
+      if (json.remark) throw new Error(`${new URL(url).host}: ${json.remark}`); // e.g. query timed out / out of memory → partial result
       writeFileSync(file, JSON.stringify(json.elements));
       await sleep(1500);
       return json.elements;
     } catch (e) {
       lastErr = e instanceof Error ? e.message : String(e);
-      endpoint++; // try the next mirror
-      await sleep(Math.min(30_000, 2000 * 2 ** attempt));
+      console.log(`  attempt ${attempt + 1} failed: ${lastErr}`);
+      endpoint++; // try the next endpoint, if any
+      await sleep(Math.min(60_000, 5000 * 2 ** attempt));
     }
   }
   throw new Error(`Overpass failed: ${lastErr}`);

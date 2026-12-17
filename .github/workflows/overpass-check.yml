@@ -18,16 +18,19 @@ jobs:
           const t = { south: s, west: w, north: n, east: e };
           console.log(JSON.stringify({ spots: spotsQuery(t), parking: parkingQuery(t) }));
           TS
-          for tile in "47.0 8.5 47.25 9.0" "47.0 8.5 47.5 9.5"; do
+          for tile in "47.0 8.5 47.5 9.5" "47.0 8.5 47.25 9.0"; do
             set -- $tile
             npx tsx /tmp/q.ts $1 $2 $3 $4 > /tmp/q.json
             for k in spots parking; do
               q=$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/q.json','utf8'))['$k'])")
               echo "=== tile $tile $k"
-              curl -s -m 300 -A "sunny-escape-dataset-builder (open-source hobby project)" -o /tmp/out.txt -w 'HTTP %{http_code} %{time_total}s %{size_download} bytes\n' --data-urlencode "data=$q" https://overpass-api.de/api/interpreter
-              head -c 300 /tmp/out.txt | tr '\n' ' '; echo
-              grep -o '"remark": *"[^"]*"' /tmp/out.txt | head -2
-              grep -c '"type"' /tmp/out.txt
+              for try in 1 2 3 4; do
+                curl -s -m 300 -A "sunny-escape-dataset-builder (open-source hobby project)" -o /tmp/out.txt -w "try $try: HTTP %{http_code} %{time_total}s %{size_download} bytes\n" --data-urlencode "data=$q" https://overpass-api.de/api/interpreter || true
+                if head -c 20 /tmp/out.txt | grep -q '^{'; then break; fi
+                head -c 200 /tmp/out.txt | tr '\n' ' '; echo; sleep $((30 * try))
+              done
+              grep -o '"remark": *"[^"]*"' /tmp/out.txt | head -2 || true
+              grep -c '"type"' /tmp/out.txt || true
             done
           done
           echo "=== status"; curl -s https://overpass-api.de/api/status | head -12
