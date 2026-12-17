@@ -30,6 +30,9 @@ const TYPE_LABEL: Record<string, string> = {
 };
 const EXCLUDED_ACCESS = new Set(['private', 'no', 'customers', 'permit', 'delivery']);
 
+/** Public, car-relevant parking: not private, customers-only, permit-only or delivery. Shared with the dataset builder. */
+export const isPublicParking = (tags: Record<string, string> | undefined): boolean => !EXCLUDED_ACCESS.has(tags?.access ?? '');
+
 interface OsmElement {
   type: string;
   id: number;
@@ -46,7 +49,7 @@ export function parseParking(json: unknown, center: LatLon, max: number = CONFIG
   const lots: ParkingLot[] = [];
   for (const e of els) {
     const tags = e.tags ?? {};
-    if (EXCLUDED_ACCESS.has(tags.access ?? '')) continue;
+    if (!isPublicParking(tags)) continue;
     const pos = e.center ?? (typeof e.lat === 'number' && typeof e.lon === 'number' ? { lat: e.lat, lon: e.lon } : null);
     if (!pos) continue;
     const cap = Number.parseInt(tags.capacity ?? '', 10);

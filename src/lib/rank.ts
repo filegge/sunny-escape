@@ -1,8 +1,8 @@
 import { CONFIG } from '../config';
-import type { Destination } from '../data/destinations';
+import type { Spot } from './spots';
 
 export interface Candidate {
-  dest: Destination;
+  spot: Spot;
   sunHours: number | null;
   /** Door-to-door train minutes from the start, or null (e.g. custom start: no stored times). */
   trainMin: number | null;
@@ -10,7 +10,7 @@ export interface Candidate {
 }
 
 export interface RankedItem {
-  dest: Destination;
+  spot: Spot;
   sunHours: number;
   trainMin: number | null;
   carMin: number | null;
@@ -49,7 +49,7 @@ export function decide(homeSun: number, candidates: Candidate[], rules: Rules = 
     const best = opts.reduce((a, b) => (b.min < a.min ? b : a)); // tie keeps train (listed first)
     if (best.min > rules.maxTravelMin) continue;
     items.push({
-      dest: c.dest,
+      spot: c.spot,
       sunHours: c.sunHours,
       trainMin: c.trainMin,
       carMin: c.carMin,
@@ -58,6 +58,6 @@ export function decide(homeSun: number, candidates: Candidate[], rules: Rules = 
       score: score(c.sunHours, best.min, rules.penaltyPerHour),
     });
   }
-  items.sort((a, b) => b.score - a.score || a.travelMin - b.travelMin || a.dest.name.localeCompare(b.dest.name));
+  items.sort((a, b) => b.score - a.score || a.travelMin - b.travelMin || a.spot.name.localeCompare(b.spot.name));
   return items.length ? { state: 'results', homeSun, items } : { state: 'none', homeSun };
 }

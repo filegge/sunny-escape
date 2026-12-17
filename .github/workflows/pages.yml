@@ -3,6 +3,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to deploy (the refresh workflow passes the commit it just made)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -21,10 +27,18 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+      - name: The spot list must exist (otherwise the live site would show an error)
+        run: |
+          if [ ! -s public/spots.json ]; then
+            echo "::error::public/spots.json is missing. Run the 'Refresh spot list' workflow once (Actions tab), it builds the list and deploys."
+            exit 1
+          fi
       - run: npm ci
       - run: npm test
       - run: npm run build

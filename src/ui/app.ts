@@ -1,12 +1,10 @@
 import { CONFIG } from '../config';
-import { DESTINATIONS, type Destination } from '../data/destinations';
 import { allowedRange, formatDay, isAllowed, tomorrow } from '../lib/dates';
 import { fetchElevation, geocode, nearestStation } from '../lib/geocode';
-import { fetchCarMinutes } from '../lib/routing';
-import { decide, type Candidate } from '../lib/rank';
+import { runSearch, type SearchResult } from '../lib/search';
+import { loadDay, loadResult, loadUi, resultKey, saveDay, saveResult, saveUi } from '../lib/session';
+import { loadSpots } from '../lib/spots';
 import { loadStart, saveStart, type Start } from '../lib/start';
-import { fastest, fetchConnections, mapLimit, type Connection } from '../lib/trains';
-import { fetchSunHours } from '../lib/weather';
 import { renderCard } from './cards';
 import { $, h, type Child } from './dom';
 import { createMap, type MapView } from './map';
@@ -27,22 +25,42 @@ export function initApp(): void {
   let map: MapView | null = null;
   const getMap = (): MapView => (map ??= createMap(mapEl));
 
+  // what the user has done on the current result page (survives a reload via sessionStorage)
+  let key = '';
+  let open = new Set<string>();
+  let selected: string | null = null;
+  let ready = false; // scroll positions are only recorded once results are on screen
+
   const { min, max } = allowedRange();
   day.min = min;
   day.max = max;
-  day.value = tomorrow();
+  const storedDay = loadDay();
+  day.value = storedDay && isAllowed(storedDay) ? storedDay : tomorrow();
+
+  const persistUi = () => {
+    if (ready && key) saveUi({ key, open: [...open], selected, scrollY: Math.round(window.scrollY) });
+  };
+  history.scrollRestoration = 'manual'; // the page restores its own position once the results are drawn
+  let scrollTimer: number | undefined;
+  window.addEventListener('scroll', () => {
+    window.clearTimeout(scrollTimer);
+    scrollTimer = window.setTimeout(persistUi, 150);
+  });
+  window.addEventListener('pagehide', persistUi);
 
   const setStatus = (kind: string, ...content: Child[]) => {
     status.replaceChildren(h('div', { class: `msg ${kind}`, 'data-state': kind }, ...content));
   };
   const showError = (text: string) => {
+    ready = false;
     setStatus('error', text, ' ', h('button', { type: 'button', id: 'retry', class: 'ghost' }, 'Retry'));
-    $('#retry').addEventListener('click', () => void run());
+    $('#retry').addEventListener('click', () => void run({ force: true }));
   };
   const showStart = () => {
     startLabel.textContent = start ? start.label : 'not set';
   };
   const askForStart = () => {
+    ready = false;
     results.replaceChildren();
     mapEl.classList.add('hidden');
     startDetails.open = true;
@@ -50,10 +68,56 @@ export function initApp(): void {
     startQ.focus();
   };
 
-  async function run(): Promise<void> {
+  function render(r: SearchResult, date: string, s: Start, savedAt?: number): void {
+    results.replaceChildren();
+    mapEl.classList.add('hidden');
+    ready = false;
+    if (r.state === 'stay-home') {
+      setStatus('stay-home', h('b', {}, 'Stay put.'), ` It's sunny where you are: ${r.homeSun.toFixed(1)} h of sun between ${CONFIG.windowStartHour}:00 and ${CONFIG.windowEndHour}:00 on ${formatDay(date)}.`);
+      ready = true;
+      return;
+    }
+    const notices = r.notices.map((n) => h('div', { class: 'notice' }, n));
+    if (r.state === 'none') {
+      setStatus('none', h('b', {}, 'Nothing found.'), ` No sunny escape (≥ ${CONFIG.destSunnyHours} h of sun) within ${CONFIG.maxTravelMin / 60} h on ${formatDay(date)}.`, ...notices);
+      ready = true;
+      return;
+    }
+    const age = savedAt ? h('div', { class: 'notice', id: 'saved' }, `Saved results from ${new Date(savedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}. `, h('button', { type: 'button', id: 'refresh', class: 'ghost' }, 'Refresh')) : null;
+    setStatus('ok', `Grey here (${r.homeSun.toFixed(1)} h of sun on ${formatDay(date)}). ${r.items.length} sunny ${r.items.length === 1 ? 'spot' : 'spots'} within ${CONFIG.maxTravelMin / 60} h, best first.`, ...notices, age);
+    if (savedAt) $('#refresh').addEventListener('click', () => void run({ force: true }));
+
+    const ctx = { date, startStation: s.station, startLat: s.lat, startLon: s.lon, homeSunHours: r.homeSun };
+    const select = (id: string) => {
+      selected = id;
+      getMap().highlight(id);
+      const el = document.getElementById(`card-${id}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      el?.focus({ preventScroll: true });
+      persistUi();
+    };
+    r.items.forEach((it, i) => {
+      results.append(
+        renderCard(it, i + 1, ctx, select, {
+          parkingOpen: open.has(it.spot.id),
+          onParkingToggle: (id, isOpen) => {
+            if (isOpen) open.add(id);
+            else open.delete(id);
+            persistUi();
+          },
+        }).el,
+      );
+    });
+    mapEl.classList.remove('hidden');
+    getMap().show(s, r.items, select);
+    if (selected) getMap().highlight(selected);
+  }
+
+  async function run(opts: { force?: boolean } = {}): Promise<void> {
     const id = ++runId;
     const stale = () => id !== runId;
     const date = day.value;
+    ready = false;
     results.replaceChildren();
     mapEl.classList.add('hidden');
 
@@ -63,82 +127,42 @@ export function initApp(): void {
       setStatus('error', `Pick a day between ${formatDay(min)} and ${formatDay(max)}.`);
       return;
     }
+    saveDay(date);
+
+    const newKey = resultKey(s.lat, s.lon, date);
+    const ui = loadUi(newKey);
+    key = newKey;
+    open = new Set(ui?.open ?? []);
+    selected = ui?.selected ?? null;
+    const restoreScroll = () => ui && requestAnimationFrame(() => window.scrollTo(0, ui.scrollY));
+
+    // same start + day as before (e.g. after a reload): redraw from this tab's saved results, no API calls
+    const saved = opts.force ? null : loadResult(newKey);
+    if (saved) {
+      render(saved.result, date, s, saved.at);
+      ready = true;
+      restoreScroll();
+      return;
+    }
+    if (opts.force) {
+      open = new Set();
+      selected = null;
+    }
+
     setStatus('loading', `Checking the sun for ${formatDay(date)}…`);
-
-    // 1 — forecast for start + every destination, one request
-    let sun: (number | null)[];
+    let result: SearchResult;
     try {
-      sun = await fetchSunHours([{ lat: s.lat, lon: s.lon, ...(s.elev !== undefined ? { elev: s.elev } : {}) }, ...DESTINATIONS.map((d) => d.sunPoint)], date);
+      const spots = await loadSpots();
+      result = await runSearch({ lat: s.lat, lon: s.lon, ...(s.elev !== undefined ? { elev: s.elev } : {}), station: s.station }, date, spots, (msg) => !stale() && setStatus('loading', msg));
     } catch {
-      if (!stale()) showError('Could not load the weather forecast.');
+      if (!stale()) showError('Could not load the weather forecast or spot list.');
       return;
     }
     if (stale()) return;
-    const homeSun = sun[0];
-    if (homeSun === null || homeSun === undefined) return showError('No forecast available for your start point.');
-
-    // 2 — sunny at the start? Then just say so.
-    if (decide(homeSun, []).state === 'stay-home') {
-      setStatus('stay-home', h('b', {}, 'Stay put.'), ` It's sunny where you are: ${homeSun.toFixed(1)} h of sun between ${CONFIG.windowStartHour}:00 and ${CONFIG.windowEndHour}:00 on ${formatDay(date)}.`);
-      return;
-    }
-
-    // 3 — travel lookups only for destinations that are sunny enough (sunniest first, capped)
-    const sunny = DESTINATIONS.map((dest, i) => ({ dest, sun: sun[i + 1] ?? null }))
-      .filter((x): x is { dest: Destination; sun: number } => x.sun !== null && x.sun >= CONFIG.destSunnyHours)
-      .sort((a, b) => b.sun - a.sun)
-      .slice(0, CONFIG.maxTravelLookups);
-    const nothing = (extra = '') =>
-      setStatus('none', h('b', {}, 'Nothing found.'), ` No sunny escape (≥ ${CONFIG.destSunnyHours} h of sun) within ${CONFIG.maxTravelMin / 60} h on ${formatDay(date)}.${extra ? ` ${extra}` : ''}`);
-    if (!sunny.length) return nothing();
-
-    setStatus('loading', `${sunny.length} sunny ${sunny.length === 1 ? 'place' : 'places'} on ${formatDay(date)}. Checking trains and drive times…`);
-    const station = s.station;
-    const [car, trains] = await Promise.all([
-      fetchCarMinutes(s, sunny.map((x) => x.dest.carPoint)).catch(() => null),
-      station
-        ? mapLimit(sunny, CONFIG.trainConcurrency, (x) => fetchConnections(station, x.dest.station, date))
-        : Promise.resolve(sunny.map(() => ({ error: new Error('No station near your start point') }))),
-    ]);
-    if (stale()) return;
-
-    const notices: string[] = [];
-    if (!car) notices.push('Drive times are unavailable right now, so results use train times only.');
-    if (!station) notices.push('No train station found near your start point, so results use drive times only.');
-    else if (trains.every((t) => 'error' in t)) notices.push('Train connections are unavailable right now, so results use drive times only.');
-
-    // 4 — rank on the real fastest mode
-    const candidates: Candidate[] = sunny.map((x, i) => {
-      const t = trains[i];
-      return { dest: x.dest, sunHours: x.sun, trainMin: t && !('error' in t) ? fastest(t) : null, carMin: car?.[i] ?? null };
-    });
-    const decision = decide(homeSun, candidates);
-    if (decision.state !== 'results') return nothing(notices.join(' '));
-    const items = decision.items.slice(0, CONFIG.maxResults);
-
-    setStatus(
-      'ok',
-      `Grey here (${homeSun.toFixed(1)} h of sun on ${formatDay(date)}). ${decision.items.length} sunny ${decision.items.length === 1 ? 'place' : 'places'} within ${CONFIG.maxTravelMin / 60} h.`,
-      ...notices.map((n) => h('div', { class: 'notice' }, n)),
-    );
-
-    // 5 — render
-    const ctx = { date, startStation: station, startLat: s.lat, startLon: s.lon, homeSunHours: homeSun };
-    const select = (cid: string) => {
-      getMap().highlight(cid);
-      const el = document.getElementById(`card-${cid}`);
-      el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      el?.focus({ preventScroll: true });
-    };
-    const byId = new Map(sunny.map((x, i) => [x.dest.id, trains[i]]));
-    items.forEach((it, i) => {
-      const card = renderCard(it, i + 1, ctx, select);
-      const t = byId.get(it.dest.id);
-      card.setTrains(!t ? new Error('missing') : 'error' in t ? t.error : (t as Connection[]));
-      results.append(card.el);
-    });
-    mapEl.classList.remove('hidden');
-    getMap().show(s, items, select);
+    saveResult(newKey, result);
+    render(result, date, s);
+    ready = true;
+    restoreScroll();
   }
 
   day.addEventListener('change', () => void run());
@@ -157,7 +181,6 @@ export function initApp(): void {
         setStatus('error', `Couldn't find "${q}". Try a town or full address in CH, DE, AT, IT or FR.`);
         return;
       }
-      // station + elevation are best-effort; both degrade gracefully
       const [stationName, elev] = await Promise.all([nearestStation(place.lat, place.lon).catch(() => null), fetchElevation(place.lat, place.lon).catch(() => null)]);
       start = { label: place.label, lat: place.lat, lon: place.lon, ...(elev !== null ? { elev } : {}), station: stationName };
       saveStart(CONFIG.startStorageKey, start);

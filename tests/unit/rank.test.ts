@@ -1,20 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../../src/config';
-import type { Destination } from '../../src/data/destinations';
+import { mkSpot } from '../helpers';
 import { decide, score, type Candidate } from '../../src/lib/rank';
 
-const dest = (id: string): Destination => ({
-  id,
-  name: id,
-  country: 'CH',
-  region: 'x',
-  tags: [],
-  sunPoint: { lat: 47, lon: 8, elev: 500 },
-  carPoint: { lat: 47, lon: 8 },
-  station: id,
-});
+const dest = (id: string) => mkSpot({ name: id, lat: 47 + id.charCodeAt(0) / 1000 });
 const cand = (id: string, sunHours: number | null, trainMin: number | null, carMin: number | null): Candidate => ({
-  dest: dest(id),
+  spot: dest(id),
   sunHours,
   trainMin,
   carMin,
@@ -43,7 +34,7 @@ describe('decide', () => {
 
   it('6 h of sun at 40 min beats 7 h at 2.5 h', () => {
     const d = decide(0, [cand('far', 7, 150, null), cand('near', 6, 40, null)]);
-    expect(d.state === 'results' && d.items.map((i) => i.dest.id)).toEqual(['near', 'far']);
+    expect(d.state === 'results' && d.items.map((i) => i.spot.name)).toEqual(['near', 'far']);
   });
 
   it('score = sun − 1.5 × travel hours', () => {
@@ -53,7 +44,7 @@ describe('decide', () => {
 
   it('ties on score go to the shorter trip, then name', () => {
     const d = decide(0, [cand('B', 5, 60, null), cand('A', 5, 60, null)]);
-    expect(d.state === 'results' && d.items.map((i) => i.dest.id)).toEqual(['A', 'B']);
+    expect(d.state === 'results' && d.items.map((i) => i.spot.name)).toEqual(['A', 'B']);
   });
 
   it('train is preferred when train and car tie', () => {
@@ -63,7 +54,7 @@ describe('decide', () => {
 
   it('OSRM unavailable (carMin null everywhere) → ranks on train times alone', () => {
     const d = decide(0, [cand('A', 5, 60, null), cand('B', 5, null, null)]);
-    expect(d.state === 'results' && d.items.map((i) => i.dest.id)).toEqual(['A']);
+    expect(d.state === 'results' && d.items.map((i) => i.spot.name)).toEqual(['A']);
   });
 
   it('no train times (e.g. no station nearby) → ranks on car alone', () => {

@@ -1,10 +1,10 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import type { RankedItem } from '../lib/rank';
+import type { ResultItem } from '../lib/search';
 import { sunColor } from './cards';
 
 export interface MapView {
-  show(start: { lat: number; lon: number; label: string }, items: RankedItem[], onSelect: (id: string) => void): void;
+  show(start: { lat: number; lon: number; label: string }, items: ResultItem[], onSelect: (id: string) => void): void;
   clear(): void;
   highlight(id: string): void;
 }
@@ -28,13 +28,13 @@ export function createMap(container: HTMLElement): MapView {
         .bindTooltip(`Start: ${start.label}`)
         .addTo(layer);
       items.forEach((it, i) => {
-        const p: L.LatLngTuple = [it.dest.sunPoint.lat, it.dest.sunPoint.lon];
+        const p: L.LatLngTuple = [it.spot.lat, it.spot.lon];
         pts.push(p);
         const m = L.circleMarker(p, { radius: 10, color: '#7a4a00', weight: 1.5, fillColor: sunColor(it.sunHours), fillOpacity: 0.95, className: 'sun-marker' })
-          .bindTooltip(`${i + 1}. ${it.dest.name} · ${it.sunHours.toFixed(1)} h sun`)
-          .on('click', () => onSelect(it.dest.id))
+          .bindTooltip(`${i + 1}. ${it.spot.name} · ${it.sunHours.toFixed(1)} h sun`)
+          .on('click', () => onSelect(it.spot.id))
           .addTo(layer);
-        markers.set(it.dest.id, m);
+        markers.set(it.spot.id, m);
       });
       map.invalidateSize();
       map.fitBounds(L.latLngBounds(pts), { padding: [28, 28], maxZoom: 11 });

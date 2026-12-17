@@ -1,0 +1,56 @@
+name: Refresh spot list
+# Rebuilds public/spots.json from OpenStreetMap (peaks, viewpoints, inns, towns + their car parks),
+# commits it if it changed, then deploys. Run it once by hand for the first list, then it runs monthly.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 3 1 * *'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    outputs:
+      ref: ${{ steps.commit.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - id: month
+        run: echo "m=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4 # only reused within the same month, so every month sees fresh OSM data
+        with:
+          path: .cache/overpass
+          key: overpass-${{ steps.month.outputs.m }}
+      - run: npm run discover
+      - name: Commit the list when it changed
+        id: commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/spots.json
+          if git diff --cached --quiet; then
+            echo "Spot list unchanged."
+          else
+            git commit -m "Refresh spot list from OpenStreetMap"
+            git push
+          fi
+          echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: discover
+    uses: ./.github/workflows/pages.yml
+    with:
+      ref: ${{ needs.discover.outputs.ref }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
