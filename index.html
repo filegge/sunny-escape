@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f6b73c" />
+    <title>Sunny Escape</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%98%80%EF%B8%8F%3C/text%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <header class="top">
+      <h1>Sunny Escape</h1>
+      <p class="sub">Grey where you are? Find sun within 2.5 h.</p>
+    </header>
+
+    <main>
+      <section class="controls" aria-label="Search">
+        <div class="row">
+          <label for="day">Day</label>
+          <input id="day" type="date" required />
+          <button id="tomorrow" type="button">Tomorrow</button>
+        </div>
+        <details id="start-details" class="start">
+          <summary>Start: <span id="start-label">not set</span> <span class="change">change</span></summary>
+          <form id="start-form" class="row">
+            <input id="start-q" type="search" placeholder="Address or town" autocomplete="street-address" aria-label="Start address" />
+            <button type="submit">Use</button>
+          </form>
+        </details>
+      </section>
+
+      <div id="status" role="status" aria-live="polite"></div>
+
+      <div class="layout">
+        <ol id="results" class="results"></ol>
+        <div id="map" class="map" aria-label="Map of destinations"></div>
+      </div>
+    </main>
+
+    <footer>
+      Forecast <a href="https://open-meteo.com/">Open-Meteo</a> · Trains <a href="https://transport.opendata.ch/">transport.opendata.ch</a> ·
+      Drive times <a href="https://project-osrm.org/">OSRM</a> (no live traffic) · Parking &amp; map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

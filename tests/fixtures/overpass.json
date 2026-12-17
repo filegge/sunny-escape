@@ -1,0 +1,11 @@
+{"elements":[
+ {"type":"node","id":1,"lat":47.0510,"lon":8.5441,"tags":{"amenity":"parking","name":"Arth-Goldau Bahnhof","capacity":"120","fee":"yes","parking":"surface"}},
+ {"type":"way","id":2,"center":{"lat":47.0500,"lon":8.5470},"tags":{"amenity":"parking","parking":"multi-storey","fee":"no"}},
+ {"type":"node","id":3,"lat":47.0499,"lon":8.5442,"tags":{"amenity":"parking","access":"private","name":"Staff only"}},
+ {"type":"node","id":4,"lat":47.0499,"lon":8.5443,"tags":{"amenity":"parking","access":"customers","name":"Migros"}},
+ {"type":"relation","id":5,"tags":{"amenity":"parking","name":"No geometry"}},
+ {"type":"node","id":6,"lat":47.0530,"lon":8.5400,"tags":{"amenity":"parking","capacity":"many"}},
+ {"type":"node","id":7,"lat":47.0560,"lon":8.5400,"tags":{"amenity":"parking","capacity":"0"}},
+ {"type":"node","id":8,"lat":47.0570,"lon":8.5400,"tags":{"amenity":"parking"}},
+ {"type":"node","id":9,"lat":47.0580,"lon":8.5400,"tags":{"amenity":"parking"}}
+]}

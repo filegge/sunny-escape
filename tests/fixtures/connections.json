@@ -1,0 +1,7 @@
+{"connections":[
+ {"from":{"departure":"2026-12-18T08:07:00+0100"},"to":{"arrival":"2026-12-18T09:52:00+0100"},"duration":"00d01:45:00","transfers":1,"products":["S 2","IR 26"],"sections":[]},
+ {"from":{"departure":"2026-12-18T08:37:00+0100"},"to":{"arrival":"2026-12-18T10:22:00+0100"},"duration":"00d01:45:00","products":["IC 3"],
+  "sections":[{"walk":{"duration":300}},{"journey":{"name":"IC 3"}},{"journey":{"name":"S 9"}},{"walk":{"duration":120}}]},
+ {"from":{"departure":null},"to":{"arrival":"2026-12-18T10:22:00+0100"},"duration":"00d01:45:00","transfers":0},
+ {"from":{"departure":"2026-12-18T09:07:00+0100"},"to":{"arrival":"2026-12-19T01:00:00+0100"},"duration":"01d16:53:00","transfers":0,"products":[]}
+]}
