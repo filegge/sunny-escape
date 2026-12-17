@@ -428,6 +428,31 @@ test.describe('failure paths', () => {
     await expect(card(page, 'alpha').locator('.conns li')).toHaveCount(3);
   });
 
+  test('"More parking nearby" reads the build\'s static files when they exist: no Overpass call', async ({ page }) => {
+    const calls = await mockApis(page, { ...GREY, parkingTiles: true });
+    await page.goto('/');
+    const alpha = card(page, 'alpha');
+    await alpha.locator('details.park summary').click();
+    const items = alpha.locator('.parking li');
+    await expect(items).toHaveCount(3); // the 4th is just outside the 1 km radius
+    await expect(items.nth(0)).toContainText('Tile lot north');
+    await expect(items.nth(0)).toContainText('80 spaces · Free');
+    await expect(items.nth(1)).toContainText('Fee unknown'); // the unnamed one, 107 m away
+    await expect(items.nth(2)).toContainText('Tile garage'); // nearest first: the garage is about 270 m away
+    await expect(items.nth(2)).toContainText('Multi-storey');
+    await expect(items.nth(2)).toContainText('Paid');
+    expect(calls.overpass).toHaveLength(0);
+  });
+
+  test('static parking files missing → falls back to Overpass', async ({ page }) => {
+    const calls = await mockApis(page, GREY); // no parkingTiles: the files answer 404
+    await page.goto('/');
+    await card(page, 'alpha').locator('details.park summary').click();
+    await expect(card(page, 'alpha').locator('.parking li')).toHaveCount(5);
+    expect(calls.tiles.length).toBeGreaterThan(0);
+    expect(calls.overpass).toHaveLength(1);
+  });
+
   test('parking lookup fails → message on the card', async ({ page }) => {
     await mockApis(page, GREY);
     await page.route('https://overpass-api.de/**', (r) => r.fulfill({ status: 504, body: 'timeout' }));

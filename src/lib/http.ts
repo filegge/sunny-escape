@@ -1,11 +1,19 @@
 import { CONFIG } from '../config';
 
+const hostOf = (url: string): string => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+
 export class HttpError extends Error {
   constructor(
     public status: number,
     url: string,
   ) {
-    super(`HTTP ${status} for ${new URL(url).host}`);
+    super(`HTTP ${status} for ${hostOf(url)}`);
   }
 }
 

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Page, Route } from '@playwright/test';
 import { CONFIG } from '../../src/config';
+import { buildTiles, type TileLot } from '../../src/lib/parkingTiles';
 import { encodeSpot, type Spot } from '../../src/lib/spots';
 import type { Start } from '../../src/lib/start';
 import { ALL_SPOTS } from '../dataset';
@@ -15,6 +16,8 @@ export interface Scenario {
   failOsrm?: boolean;
   /** stop names whose connection request fails with 500 */
   failConnectionsTo?: string[];
+  /** serve the build's static parking files (around Alpha car park); without it they are missing, so the page falls back to Overpass */
+  parkingTiles?: boolean;
   /** change the dataset served to the page */
   mutateSpots?: (s: Spot[]) => Spot[];
 }
@@ -105,6 +108,8 @@ export interface Calls {
   stops: string[];
   overpass: string[];
   nominatim: string[];
+  /** requests for the static parking files */
+  tiles: string[];
   /** every API call except the dataset itself */
   total: () => number;
 }
@@ -120,6 +125,7 @@ export async function mockApis(page: Page, sc: Scenario): Promise<Calls> {
     stops: [],
     overpass: [],
     nominatim: [],
+    tiles: [],
     total() {
       return this.weather.length + this.osrm.length + this.connections.length + this.stops.length + this.overpass.length + this.nominatim.length;
     },
@@ -181,6 +187,23 @@ export async function mockApis(page: Page, sc: Scenario): Promise<Calls> {
     calls.stops.push(url.toString());
     const p = byParkLat.get(key4(url.searchParams.get('x')!, url.searchParams.get('y')!));
     return json(route, { stations: [{ name: p ? `Stop ${p.name}` : 'Baden' }] });
+  });
+
+  // the build's static parking files: around Alpha car park (47.045, 8.5) when the scenario has them, otherwise missing
+  const alphaLots: TileLot[] = [
+    { lat: 47.0452, lon: 8.5003, name: 'Tile lot north', fee: 'no', capacity: 80, kind: 1 },
+    { lat: 47.047, lon: 8.502, name: 'Tile garage', fee: 'yes', capacity: null, kind: 2 },
+    { lat: 47.0441, lon: 8.4995, name: null, fee: 'unknown', capacity: null, kind: 0 },
+    { lat: 47.0545, lon: 8.5, name: 'Tile lot far', fee: 'no', capacity: 10, kind: 1 }, // 1.06 km away: outside the 1 km radius
+  ];
+  const built = buildTiles(alphaLots);
+  await page.route('**/parking/*.json', (route) => {
+    calls.tiles.push(route.request().url());
+    if (!sc.parkingTiles) return route.fulfill({ status: 404, body: 'not found' });
+    const name = /parking\/(.+)\.json/.exec(route.request().url())![1]!;
+    if (name === 'index') return json(route, built.index);
+    const rows = built.tiles.get(name);
+    return rows ? json(route, rows) : route.fulfill({ status: 404, body: 'not found' });
   });
 
   await page.route('https://overpass-api.de/api/interpreter?*', (route) => {

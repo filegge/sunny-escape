@@ -4,9 +4,10 @@
  * Set OVERPASS_URLS (comma-separated) to override the endpoints. Under a proxy: NODE_USE_ENV_PROXY=1.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { BBOX, classify, eleKey, finalize, mergeNear, missingElevations, pairWithParking, parkingQuery, promoteInns, spotsQuery, splitTile, tiles, type OsmElement, type Tile } from '../src/lib/discover';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { BBOX, classify, GridIndex, eleKey, finalize, mergeNear, missingElevations, pairWithParking, parkingQuery, promoteInns, spotsQuery, splitTile, tiles, type OsmElement, type RawLot, type Tile } from '../src/lib/discover';
 import { encodeSpot, type SpotFile } from '../src/lib/spots';
+import { buildTiles, type TileLot } from '../src/lib/parkingTiles';
 
 // overpass-api.de is the maintained main instance. Mirrors can be added via OVERPASS_URLS, but a mirror
 // whose database is down answers HTTP 200 with an XML error, so such endpoints are detected and skipped.
@@ -164,5 +165,23 @@ mkdirSync('public', { recursive: true });
 writeFileSync('public/spots.json', JSON.stringify(file));
 console.log(`wrote public/spots.json (${(JSON.stringify(file).length / 1024).toFixed(0)} KB)`);
 
-const h = spots.find((s) => /hundwiler/i.test(s.name));
+// Car parks for the "More parking nearby" list: only those within 1.1 km of a spot's car park are shipped.
+const near = new GridIndex<RawLot>();
+for (const l of b.lots) near.add(l);
+const wanted = new Set<RawLot>();
+for (const sp of spots) for (const { item } of near.near(sp.park, 1100)) wanted.add(item);
+const tileLots: TileLot[] = [...wanted].map((l) => ({ lat: l.lat, lon: l.lon, name: l.name, fee: l.fee === 'paid' ? 'yes' : l.fee === 'free' ? 'no' : 'unknown', capacity: l.capacity ?? null, kind: l.kind ?? 0 }));
+const { index, tiles: parkingTiles } = buildTiles(tileLots);
+rmSync('public/parking', { recursive: true, force: true });
+mkdirSync('public/parking', { recursive: true });
+let tileBytes = 0;
+for (const [cell, rows] of parkingTiles) {
+  const body = JSON.stringify(rows);
+  tileBytes += body.length;
+  writeFileSync(`public/parking/${cell}.json`, body);
+}
+writeFileSync('public/parking/index.json', JSON.stringify(index));
+console.log(`wrote ${parkingTiles.size} parking tiles, ${tileLots.length} car parks (${(tileBytes / 1024).toFixed(0)} KB)`);
+
+const h = spots.find((s) => s.name === 'Hundwiler Höhi') ?? spots.find((s) => /hundwiler/i.test(s.name));
 console.log(h ? `Hundwiler Höhi: ${h.name} ${h.ele} m, car park "${h.park.name ?? '(unnamed)'}" ${h.park.fee} at ${h.park.lat},${h.park.lon}` : 'Hundwiler Höhi NOT found');

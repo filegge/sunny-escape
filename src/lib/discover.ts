@@ -2,6 +2,7 @@
  * Pure building blocks for the spot dataset (public/spots.json). The network part lives in scripts/discover.ts.
  * Raw OpenStreetMap elements in → compact, car-park-paired spots out.
  */
+import { kindCode } from './parkingTiles';
 import { haversineM, type LatLon } from './geo';
 import { isPublicParking } from './parking';
 import { spotId, type Fee, type Spot, type SpotType } from './spots';
@@ -31,6 +32,8 @@ export interface RawLot extends LatLon {
   name: string | null;
   fee: Fee;
   ele: number | null;
+  capacity?: number | null;
+  kind?: number; // index into KINDS (surface, multi-storey, …)
 }
 export interface Place extends LatLon {
   name: string;
@@ -71,7 +74,8 @@ export function classify(elements: OsmElement[]): Classified {
     if ((t.place === 'town' || t.place === 'city') && name) out.spots.push({ ...p, type: 'town', name, ele });
     if (['town', 'city', 'village', 'hamlet', 'suburb'].includes(t.place ?? '') && name) out.places.push({ ...p, name });
     if (t.amenity === 'parking' && isPublicParking(t)) {
-      out.lots.push({ ...p, name: name || null, fee: t.fee === 'yes' ? 'paid' : t.fee === 'no' ? 'free' : 'unknown', ele });
+      const cap = Number.parseInt(t.capacity ?? '', 10);
+      out.lots.push({ ...p, name: name || null, fee: t.fee === 'yes' ? 'paid' : t.fee === 'no' ? 'free' : 'unknown', ele, capacity: Number.isFinite(cap) && cap > 0 ? cap : null, kind: kindCode(t.parking) });
     }
   }
   return out;

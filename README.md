@@ -13,6 +13,8 @@ Grey where you are? Pick a day (today … +7, "Tomorrow" by default) and see whe
 6. Ranked by `sun hours − 1.5 × hours of the faster mode`, ≤ 150 min only, one result per 5 km, top 10. Cards show the next 3 trains, a route link, and on demand more car parks within 1 km.
 7. From November to April, spots whose car park is above 1800 m are left out (pass roads are closed).
 
+**Car parks nearby:** the monthly build also writes every public car park within 1.1 km of a spot's car park as small static files (`public/parking/`, one per 0.1° cell, a few KB each). "More parking nearby" reads those from the same site, so it doesn't depend on the often-overloaded Overpass servers; it only asks Overpass directly if the files are missing.
+
 **Reloading the page keeps your state** for as long as the tab lives (sessionStorage): the chosen day, the last results for each start + day (redrawn without any API call; the *Refresh* button searches again), open parking lists, the highlighted spot and the scroll position.
 
 All tunables live in `src/config.ts`. Static site, no keys, no backend: every API is called from the browser.
