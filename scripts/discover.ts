@@ -47,6 +47,8 @@ async function overpass(query: string): Promise<OsmElement[]> {
       return json.elements;
     } catch (e) {
       lastErr = e instanceof Error ? e.message : String(e);
+      const cause = e instanceof Error && e.cause instanceof Error ? e.cause.message : '';
+      if (cause) lastErr += ` (${cause})`;
       console.log(`  attempt ${attempt + 1} failed: ${lastErr}`);
       endpoint++; // try the next endpoint, if any
       if (gatewayTimeouts >= 2) break;
@@ -56,14 +58,30 @@ async function overpass(query: string): Promise<OsmElement[]> {
   throw new Error(`Overpass failed: ${lastErr}`);
 }
 
-/** Query a tile; if it keeps failing (too big/timeouts), split it in four and try again. */
+let skippedTiles = 0;
+const MAX_SKIPPED_TILES = 4;
+
+/**
+ * Query a tile; if it keeps failing (too big / server busy), split it in four and try the pieces ONE AFTER
+ * ANOTHER (parallel requests get us rate-limited). A piece that still fails at the smallest size is skipped
+ * and counted; too many skipped pieces fail the whole run.
+ */
 async function tileElements(t: Tile, build: (t: Tile) => string, depth = 0): Promise<OsmElement[]> {
   try {
     return await overpass(build(t));
   } catch (e) {
-    if (depth >= 3) throw e;
-    console.log(`  splitting tile ${JSON.stringify(t)} (${(e as Error).message})`);
-    return (await Promise.all(splitTile(t).map((q) => tileElements(q, build, depth + 1)))).flat();
+    const msg = (e as Error).message;
+    if (depth >= 3) {
+      skippedTiles++;
+      console.log(`  SKIPPING tile ${JSON.stringify(t)}: ${msg} (${skippedTiles}/${MAX_SKIPPED_TILES} allowed)`);
+      if (skippedTiles > MAX_SKIPPED_TILES) throw e;
+      return [];
+    }
+    console.log(`  splitting tile ${JSON.stringify(t)} (${msg}); pausing 60 s first`);
+    await sleep(60_000);
+    const out: OsmElement[] = [];
+    for (const q of splitTile(t)) out.push(...(await tileElements(q, build, depth + 1)));
+    return out;
   }
 }
 
