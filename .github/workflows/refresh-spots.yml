@@ -26,11 +26,19 @@ jobs:
       - run: npm ci
       - id: month
         run: echo "m=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4 # only reused within the same month, so every month sees fresh OSM data
+      # Overpass takes about an hour, so the downloaded data is kept even when a later step fails.
+      # It is only reused within the same month, so every month starts from fresh OSM data.
+      - uses: actions/cache/restore@v4
         with:
-          path: .cache/overpass
-          key: overpass-${{ steps.month.outputs.m }}
+          path: .cache
+          key: osm-${{ steps.month.outputs.m }}-${{ github.run_id }}
+          restore-keys: osm-${{ steps.month.outputs.m }}-
       - run: npm run discover
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .cache
+          key: osm-${{ steps.month.outputs.m }}-${{ github.run_id }}
       - name: Commit the list when it changed
         id: commit
         run: |

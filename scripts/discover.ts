@@ -78,24 +78,49 @@ async function fetchAll(build: (t: Tile) => string, label: string): Promise<OsmE
   return [...seen.values()];
 }
 
-async function elevations(points: { lat: number; lon: number }[]): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
-  for (let i = 0; i < points.length; i += 100) {
-    const batch = points.slice(i, i + 100);
-    const url = `https://api.open-meteo.com/v1/elevation?latitude=${batch.map((p) => p.lat.toFixed(4)).join(',')}&longitude=${batch.map((p) => p.lon.toFixed(4)).join(',')}`;
-    for (let attempt = 0; ; attempt++) {
-      const res = await fetch(url, { headers: { 'user-agent': UA } });
-      if (res.ok) {
-        const { elevation } = (await res.json()) as { elevation: number[] };
-        batch.forEach((p, j) => typeof elevation[j] === 'number' && out.set(eleKey(p), elevation[j]!));
-        break;
+type Pt = { lat: number; lon: number };
+const ELE_CACHE = '.cache/elevation.json';
+
+/** One batch of ≤100 points. OpenTopoData (EU-DEM 25 m) first, Open-Meteo for what it could not answer. */
+async function elevationBatch(batch: Pt[]): Promise<(number | null)[]> {
+  const get = async (url: string, key: (j: any) => (number | null)[]) => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const res = await fetch(url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(60_000) });
+        if (res.ok) return key(await res.json());
+        console.log(`  elevation HTTP ${res.status} (attempt ${attempt + 1})`);
+      } catch (e) {
+        console.log(`  elevation ${(e as Error).message} (attempt ${attempt + 1})`);
       }
-      if (attempt >= 5) throw new Error(`elevation API HTTP ${res.status}`);
-      await sleep(5000 * (attempt + 1));
+      await sleep(3000 * 2 ** attempt);
     }
-    if ((i / 100) % 10 === 0) console.log(`elevations ${Math.min(i + 100, points.length)}/${points.length}`);
-    await sleep(300);
+    return null;
+  };
+  const locs = batch.map((p) => `${p.lat.toFixed(4)},${p.lon.toFixed(4)}`).join('|');
+  let out = (await get(`https://api.opentopodata.org/v1/eudem25m?locations=${locs}`, (j) => (j.results as { elevation: number | null }[]).map((r) => r.elevation))) ?? batch.map(() => null);
+  const gaps = out.flatMap((v, i) => (typeof v === 'number' ? [] : [i]));
+  if (gaps.length > 0) {
+    const sub = gaps.map((i) => batch[i]!);
+    const alt = await get(`https://api.open-meteo.com/v1/elevation?latitude=${sub.map((p) => p.lat.toFixed(4)).join(',')}&longitude=${sub.map((p) => p.lon.toFixed(4)).join(',')}`, (j) => j.elevation as number[]);
+    out = out.slice();
+    gaps.forEach((i, k) => (out[i] = alt?.[k] ?? null));
   }
+  return out;
+}
+
+async function elevations(points: Pt[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>(existsSync(ELE_CACHE) ? (Object.entries(JSON.parse(readFileSync(ELE_CACHE, 'utf8'))) as [string, number][]) : []);
+  const todo = points.filter((p) => !out.has(eleKey(p)));
+  for (let i = 0; i < todo.length; i += 100) {
+    const batch = todo.slice(i, i + 100);
+    (await elevationBatch(batch)).forEach((v, j) => typeof v === 'number' && out.set(eleKey(batch[j]!), v));
+    if ((i / 100) % 10 === 0) {
+      console.log(`elevations ${Math.min(i + 100, todo.length)}/${todo.length}`);
+      writeFileSync(ELE_CACHE, JSON.stringify(Object.fromEntries(out)));
+    }
+    await sleep(1100); // public instances: be gentle (OpenTopoData allows 1 request/s)
+  }
+  writeFileSync(ELE_CACHE, JSON.stringify(Object.fromEntries(out)));
   return out;
 }
 
