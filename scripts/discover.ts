@@ -23,6 +23,7 @@ async function overpass(query: string): Promise<OsmElement[]> {
   const file = `${CACHE}/${createHash('sha1').update(query).digest('hex')}.json`;
   if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
   let lastErr = '';
+  let gatewayTimeouts = 0;
   for (let attempt = 0; attempt < 6; attempt++) {
     const alive = ENDPOINTS.filter((u) => !dead.has(u));
     if (alive.length === 0) throw new Error(`all Overpass endpoints are down (${lastErr})`);
@@ -30,7 +31,8 @@ async function overpass(query: string): Promise<OsmElement[]> {
     try {
       const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': UA }, body: `data=${encodeURIComponent(query)}`, signal: AbortSignal.timeout(300_000) });
       const text = await res.text();
-      if (res.status === 429 || res.status === 504) throw new Error(`HTTP ${res.status} (busy)`);
+      if (res.status === 504) gatewayTimeouts++; // probably too much data for one request: the caller splits the tile
+      if (res.status === 429 || res.status === 502 || res.status === 504) throw new Error(`HTTP ${res.status} (busy or too big)`);
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${plain(text)}`);
       if (text.trimStart().startsWith('<')) {
         const msg = plain(text);
@@ -47,6 +49,7 @@ async function overpass(query: string): Promise<OsmElement[]> {
       lastErr = e instanceof Error ? e.message : String(e);
       console.log(`  attempt ${attempt + 1} failed: ${lastErr}`);
       endpoint++; // try the next endpoint, if any
+      if (gatewayTimeouts >= 2) break;
       await sleep(Math.min(60_000, 5000 * 2 ** attempt));
     }
   }
