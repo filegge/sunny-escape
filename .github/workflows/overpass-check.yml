@@ -3,25 +3,31 @@ on: workflow_dispatch
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm ci
-      - name: Query every endpoint with a small real query
+      - name: Time tiles of different sizes on the main host
         run: |
           cat > /tmp/q.ts <<'TS'
           import { spotsQuery, parkingQuery } from '/home/runner/work/sunny-escape/sunny-escape/src/lib/discover';
-          const t = { south: 47.3, west: 9.2, north: 47.4, east: 9.45 };
+          const [s, w, n, e] = process.argv.slice(2).map(Number) as [number, number, number, number];
+          const t = { south: s, west: w, north: n, east: e };
           console.log(JSON.stringify({ spots: spotsQuery(t), parking: parkingQuery(t) }));
           TS
-          npx tsx /tmp/q.ts > /tmp/q.json
-          for u in https://overpass-api.de/api/interpreter https://overpass.kumi.systems/api/interpreter https://overpass.private.coffee/api/interpreter; do
+          for tile in "47.0 8.5 47.25 9.0" "47.0 8.5 47.5 9.5"; do
+            set -- $tile
+            npx tsx /tmp/q.ts $1 $2 $3 $4 > /tmp/q.json
             for k in spots parking; do
-              echo "=== $u $k"
               q=$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/q.json','utf8'))['$k'])")
-              curl -s -m 120 -A "sunny-escape-dataset-builder (open-source hobby project)" -w '\nHTTP %{http_code} %{time_total}s\n' --data-urlencode "data=$q" "$u" | head -c 1500
-              echo
+              echo "=== tile $tile $k"
+              curl -s -m 300 -A "sunny-escape-dataset-builder (open-source hobby project)" -o /tmp/out.txt -w 'HTTP %{http_code} %{time_total}s %{size_download} bytes\n' --data-urlencode "data=$q" https://overpass-api.de/api/interpreter
+              head -c 300 /tmp/out.txt | tr '\n' ' '; echo
+              grep -o '"remark": *"[^"]*"' /tmp/out.txt | head -2
+              grep -c '"type"' /tmp/out.txt
             done
           done
+          echo "=== status"; curl -s https://overpass-api.de/api/status | head -12
